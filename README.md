@@ -2,19 +2,20 @@
 
 This is an SDL3 game framework! This handles (or is set up to *potentially* handle) all the boring, technical SDL boilerplate so each of your games doesn't have to. That's why it's named "Stagehand": its job is to set up the scenery, lights, sound, and to run the show behind the scenes.
 
-This framework uses the fixed internal resolution approach, with a canvas texture that everything gets rendered to. It converts everything to coordinates on that canvas, it handles high-DPI by scaling the canvas as needed without your game worrying about any of the math, and it runs with a fixed timestep (and optional interpolation for smoothing animations like camera pans). The framework uses SDL's hardware-accelerated 2D renderer. Its architecture is also compatible with heavy duty 3D rendering via SDL's GPU API using shaders (supplied by the game like all of the game's other assets), but that's gonna require more implementation work (GPU and shader programming is no joke).
+This framework uses the fixed internal resolution approach, with a canvas texture that everything gets rendered to. It converts everything to coordinates on that canvas, it handles high-DPI by scaling the canvas as needed without your game worrying about any of the math, and it runs with a fixed timestep (and optional interpolation for smoothing animations like camera pans). The framework uses SDL's hardware-accelerated 2D renderer. Its architecture is also compatible with heavy duty 3D rendering via SDL's GPU API using shaders (supplied by the game like all of the game's other assets), but that's very much a TODO.
 
 ## Prerequisites
 
 - SDL3 (including its [satellite libraries](https://wiki.libsdl.org/SDL3/FrontPage#satellite-libraries), like SDL3_image, SDL3_ttf, etc.)
-- CMake
+- CMake 4.0+
+- C23
 
 ## Overview
 
 Your game is the "content" that plugs into the framework and is run by the framework. You should never need to touch any of the framework's files; you lay out your game as a set of "scenes" and provide assets, and the framework will do the rest. A codebase will then be split between reusable "framework code" and bespoke "game code":
 
-- Framework code knows about SDL, windows, scaling, timing, the main loop or the callbacks, rendering text, playing audio, writing files with arbitrary content atomically, scheduling scenes defined by game code...
-- Game code knows about the game's states, rules, GUI, what scenes it provides and how to render/update them, what inputs matter, and what data to save and load.
+- The framework's code knows about SDL, windows, scaling, timing, the main loop or the callbacks, rendering text, playing audio, writing files with arbitrary content atomically, scheduling scenes defined by game code...
+- Your game code knows about the game's states, rules, GUI, what scenes it provides and how to render/update them, what inputs matter, and what data to save and load.
 
 If code would look identical across two totally different games, it *should* be framework code; if it captures this game's specific data or rules, it's game code.
 
@@ -46,7 +47,9 @@ Where's "`main.c`", you ask? It's `stagehand/stagehand.c`! `main()` is provided 
 
 The stuff in `stagehand/` never `#include`s anything from `game/`. Dependencies point in only one direction: `game/` stuff consumes `stagehand/` stuff. In the actual (non-*idealized*) directory layout, headers are in `stagehand/include/stagehand/`, with the inner `stagehand/` directory there so that the headers can be consumed in a "namespaced" way, like `#include "stagehand/header.h"`, which makes it obvious they belong to the framework and avoids name collisions. Any headers in `stagehand/src/` are private and should *not* be consumed by your game.
 
-A game makes heavy use of the `Stagehand` object defined in `stagehand/stagehand.h`. The framework provides services which come in two forms:
+A game makes heavy use of the `Stagehand` object defined in `stagehand/stagehand.h`. That object represents the framework as a whole and runs the whole show.
+
+The framework provides services which come in two forms:
 
 - Stateless subsystems (for these, game code just includes their header and call their functions)
 - Stateful subsystems (these have lifetime demands, so game code accesses them through opaque pointers in the `Stagehand` object and calls their functions using those instances)
@@ -64,9 +67,9 @@ When the framework starts up, it needs to ask the game some questions via the ho
 
 A game must implement these hooks in its own `game/game_hooks.c`.
 
-`game_info()` returns a struct defined in `stagehand/game_hooks.h` that declares, among other things, your game's desired canvas resolution. Throughout your game code, you can simply base all dimensions/coordinates on the canvas resolution that your game defines in that struct. In other words, **your game code never has to worry about any window scaling or coordinate conversions**! The struct can also tell the framework what type of rendering your game wants. Since the framework's renderer can theoretically differ depending on what you pick, you should use the `stagehand/graphics.h` helpers in your rendering code rather than native SDL rendering functions with the renderer in the `Stagehand` object.
+`game_info()` gives the framework a struct defined in `stagehand/game_hooks.h` that declares, among other things, your game's desired canvas resolution in pixels. Throughout your game code, you can simply base all dimensions/coordinates on the canvas resolution ("canvas pixels"/"canvas coordinates") that your game defines in that struct, and the framework will handle scaling and coordinate conversion to make it fit in the window, freeing your game code from worrying about window scaling or coordinate conversions! The struct can also tell the framework what type of rendering your game wants. Since the framework's internal renderer can theoretically differ depending on what you pick, you should use the `stagehand/graphics.h` helpers in your rendering code rather than native SDL rendering functions with the renderer in the `Stagehand` object.
 
-`game_create()` returns a `void*` to whatever *you* choose to serve as your game's root data object. This should be where all your *global* resources live -- stuff that many or all of your scenes would need to access, like assets, player state, save data, etc. The framework will store this `void*` in the `Stagehand` object, allowing all of your scenes to access it. (For example, take player HP: the main gameplay scene updates player HP during combat with NPCs, and then a "player stats" dialog scene reads player HP to display it. Both scenes do this by accessing and casting the `void*` in the `Stagehand` object.) The framework also passes the `void*` back via the `game_destroy()` hook to let your game clean all of its data up on shutdown.
+`game_create()` gives the framework whatever *you* choose to serve as your game's root data object. This should be where all your *global* resources live -- stuff that many or all of your scenes would need to access, like assets, player state, save data, etc. The framework will store this in the `Stagehand` object, allowing all of your scenes to access it. (For example, take player HP: the main gameplay scene updates player HP during combat with NPCs, and then a "player stats" dialog scene reads player HP to display it. Both scenes do this by accessing your game's root data object from the `Stagehand` object.) The framework also handles destruction of your game's root data object for you by passing it to the `game_destroy()` hook on shutdown.
 
 NOTE: For manual allocations, it's recommended to use SDL's allocation functions (`SDL_calloc()`, `SDL_free()`). `SDL_free()` is mandatory for raw memory allocated by SDL, like stuff from `SDL_GetBasePath()` or `SDL_LoadFile()`, which you might have in what you return from `game_create()`. They also allow all of your allocations to use the same allocator set via `SDL_SetMemoryFunctions()`. For allocations of non-SDL stuff in your scenes, it's optional, but using the same functions everywhere is also less cognitive overhead.
 
@@ -93,36 +96,51 @@ These modes are generally the lines along which you should split stuff up into s
 
 Your game defines all of its scenes on the `game/` side. Each is just a struct of function pointers plus some optional per-instance state, implementing the scene API defined in `stagehand/scene.h`:
 
-- `enter(StagehandScene*, Stagehand*)`: Setup/allocation of the scene's data
-- `update(StagehandScene*, Stagehand*, double dt)`: Updating the scene's state, like animation coordinates/states
-- `render(StagehandScene*, Stagehand*, double alpha)`: Drawing the scene's stuff
-- `event(StagehandScene*, Stagehand*, const SDL_Event*, float cx, float cy)`: Making the scene react to input
-- `exit(StagehandScene*, Stagehand*)`: Teardown/deallocation of the scene's data
+- `enter()`: Setup/allocation of the scene's data
+- `update()`: Updating the scene's state, like animation coordinates/states
+- `render()`: Drawing the scene's stuff
+- `event()`: Making the scene react to input
+- `exit()`: Teardown/deallocation of the scene's data
 - `void* state`: The scene's data
-- `bool update_below`: Whether the scene should freeze the scene(s) below it
+- `bool update_below`: Whether the scene should freeze the scene(s) under it
 
-These can be "optional" since a scene might not have an update state or any data, for instance, in which case they're left `NULL`.
+These are "optional" since a scene might not have an update state or any data, for instance, in which case they're left `NULL` in your scene's struct.
 
-Your `game/scenes.h` header should be your game's table of contents for all your game's scenes. Every scene's constructor should be declared there so all your other scenes can create each other as needed *and* so that you can return the initial scene's constructor in your implementation of `game_initial_scene()` in `game/game_hooks.c`.
+You can have a `game/scenes.h` header which acts as your game's table of contents for all your game's scenes:
+
+```c
+#include "stagehand/scene.h"
+
+StagehandScene* main_menu_scene_create(void);
+StagehandScene* level_scene_create(void);
+StagehandScene* pause_scene_create(void);
+StagehandScene* inventory_scene_create(Inventory* inv);
+StagehandScene* dialog_scene_create(DialogId which);
+StagehandScene* context_menu_scene_create(float const cx, float const cy);
+```
+
+Every scene's constructor is declared there (and defined in that scene's `.c` file) so all your other scenes can create each other as needed and so that you can return the initial scene's constructor in your implementation of `game_initial_scene()` in `game/game_hooks.c`. (Essentially, the catalog header replaces the many scene headers you'd otherwise have.)
 
 ### Creating a scene
 
 All the work to make a scene happens in your `game/` code:
 
-1. Write `game/foo_scene.c`, implementing the API in `stagehand/scene.h`.
-2. Declare its constructor in `game/scenes.h` (e.g. `StagehandScene* foo_scene_new(...)`).
-3. Push the scene onto the scene stack with `stagehand_scene_push()` when the scene is supposed to start.
-4. Similarly, pop the scene off the scene stack with `stagehand_scene_pop()` when the scene is supposed to end.
+1. Declare its constructor in `game/scenes.h`. E.g.: `StagehandScene* foo_scene_new(...)`
+2. Write `game/foo_scene.c`, implementing the API in `stagehand/scene.h`.
+3. Push the scene onto the scene stack with `stagehand_scene_push(sh, foo_scene_new(...))` when the scene is supposed to start.
+4. Similarly, pop the scene off the scene stack with `stagehand_scene_pop(sh)` when the scene is supposed to end.
 
 ### How your scenes work together
 
-As a walkthrough example, imagine a main menu scene as the first scene of the game. Because it's the initial scene, you return its `main_menu_new()` constructor call in the the `game_initial_scene()` hook.
+As a walkthrough example, you begin by writing a `game_hooks.c` to implement `stagehand/game_hooks.h`. In that file's `game_create()`, you initialize your game's state and load its assets, like textures and fonts. Say that a main menu scene as the first scene of the game. Then, because it's the initial scene, you return its `main_menu_new()` constructor call in the the `game_initial_scene()` hook.
 
-The main menu scene pushes the gameplay scene onto the scene stack when a "Play!" button is clicked by calling `stagehand_scene_push()`.
+In its `enter()` function, the main menu scene creates text objects for its button labels and other text via the framework's text subsystem using the font the game loaded as part of its assets. It would store a series of `SDL_FRect`s and `TTF_Text*`s for its borders/items, track which item of the menu is selected, updating that in its `event()` callback, etc. (In other words, the scene owns a little "retained mode" GUI for the menu.)
 
-Then the gameplay scene pushes a "pause overlay" scene when you hit Esc.
+Then the main menu scene pushes the gameplay scene onto the scene stack when a "Play!" button is clicked by calling `stagehand_scene_push()`.
 
-The pause scene's `render()` draws a translucent rect over the frozen level beneath it. Its `update()` is a no-op (it doesn't even implement it) since nothing's happening. And, because it leaves `update_below` as `false` (the default), the gameplay scene behind it freezes. But the pause scene *does* implement `event()`, which listens for the Esc key to *un*pause, at which point it pops itself off the stack (via `stagehand_scene_pop()`), returning to the gameplay scene (which is now at the top of the scene stack again).
+The gameplay scene then gets its `enter()` function called, initializing all the state it owns for gameplay and animations. In its `event()` function, it responds to user input, priming updates to the gameplay state, which it carries out in its `update()` function, and pushing a "pause overlay" scene when you hit Esc.
+
+The pause scene's `render()` draws a translucent rect over the frozen level beneath it. Its `update()` is a no-op (it doesn't even implement it) since nothing's happening. And, because it leaves `update_below` as `false` (the go-to default), the gameplay scene behind it freezes. But the pause scene *does* implement `event()`, which listens for the Esc key to *un*pause, at which point it pops itself off the stack (via `stagehand_scene_pop()`), returning to the gameplay scene (which is now at the top of the scene stack again).
 
 Finally, if you hit Q to quit, the gameplay scene can pop itself off the stack to return to the main menu, or it can explicitly request a quit (via `stagehand_quit()`) to terminate the program without returning to the main menu. Likewise, the main menu itself can use either of these two ways to handle quitting. Because the main menu is the initial scene, it's going to be the only scene in the stack by the time it calls `stagehand_scene_pop()` in its `event()`, which will empty the stack completely, signalling to the framework that it should terminate the program (no `stagehand_quit()` call required).
 
@@ -138,7 +156,7 @@ Internally, the framework keeps a stack of scenes (up to `MAX_SCENES` big), and 
 - `update()` goes to the scene(s) in the "live band" (the scene, or scenes, that should be updating at any given time).
 - `render()` goes to all scenes in the stack.
 
-Having a "live band" of scenes allows multiple scenes to be "active" at a time. For example, you can have a non-modal inventory dialog that doesn't freeze the world behind it when you bring it up. In this case, the live band has two scenes: the inventory dialog's scene and the world scene. If the inventory *did* freeze the world behind it, the live band would only have the inventory scene.
+Having a "live band" of scenes allows multiple scenes to be "active" at a time. For example, you can have a non-modal inventory dialog that doesn't freeze the world behind it when you bring it up. In this case, the live band has two scenes: the inventory dialog's scene and the world scene. If the inventory *did* freeze the world behind it, the live band would only have the inventory scene. For more info, see `scene.h`.
 
 ### Think twice before creating your scenes as static singletons
 

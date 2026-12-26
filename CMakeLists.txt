@@ -4,8 +4,15 @@
 # To build this as a shared library, use `-DSTAGEHAND_SHARED=ON` or call
 # `set(STAGEHAND_SHARED ON)` before `add_subdirectory()` in your project's
 # `CMakeLists.txt`. Otherwise, it will build as a static library by default.
+#
+# Building this framework standalone turns warnings into errors for when you're
+# developing the framework itself. To build it standalone:
+#     ```
+#     cmake -G Ninja -B build/
+#     cmake --build build/
+#     ```
 cmake_minimum_required(VERSION 4.0)
-project(stagehand VERSION 0.1.0 LANGUAGES C)
+project(stagehand VERSION 0.2.0 LANGUAGES C)
 
 # We build however the parent project wants, defaulting to CMake's global
 # `BUILD_SHARED_LIBS` option.

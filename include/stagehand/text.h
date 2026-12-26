@@ -78,15 +78,15 @@ void stagehand_text_set_color(TTF_Text*, SDL_Color*);
 SDL_FRect stagehand_text_get_dimensions(TTF_Text*);
 
 /**
- * @return The centered position and size of the given text's bounding rectangle
- * with respect to the given rectangle
+ * @return The position and size of the given text's bounding rectangle when
+ * centered within the given rectangle
  * @param centered_upon What to center the text upon
  */
 SDL_FRect stagehand_text_centered(TTF_Text*, SDL_FRect* centered_upon);
 
 /**
- * @return The centered position and size of the given text's bounding rectangle
- * with respect to the canvas
+ * @return The position and size of the given text's bounding rectangle when
+     * centered within the entire canvas (i.e., the entire window)
  */
 SDL_FRect stagehand_text_canvas_centered(Stagehand*, TTF_Text*);
 

@@ -44,12 +44,12 @@ struct StagehandScene
      * @brief Advances the scene's simulation logic by one fixed timestep
      * @param self The scene this was called on
      * @param dt The fixed timestep in seconds (not wall-clock frame time, so
-     * that the simulation advances deterministically)
+     * that the simulation advances deterministically) provided by the framework
      *
-     * This is called once per fixed step, zero or more times per frame, while
-     * the scene is within the "live band" of scenes receiving updates (i.e., if
-     * it's the top scene or if every scene above it allows updates of the scene
-     * below).
+     * The framework calls this once per tick of the fixed timestep, zero or
+     * more times per frame, while the scene is within the "live band" of scenes
+     * receiving updates (i.e., when this scene is the top scene in the stack or
+     * when every scene above it allows updates of the scene below).
      */
     void (*update)(StagehandScene* self, Stagehand* sh, double dt);
 
@@ -57,35 +57,39 @@ struct StagehandScene
      * @brief Draws the scene to a frame
      * @param self The scene this was called on
      * @param alpha The interpolation factor in [0, 1) between the previous and
-     * current fixed-update states, optionally allowing smooth rendering for
-     * continuous motion (e.g., camera pans) regardless of the display's refresh
-     * rate
+     * current fixed-update states
      *
-     * This is called once per frame to draw the scene.
+     * The framework calls this once per frame to draw the scene.
      *
      * Scenes are rendered bottom-to-top, so this scene draws over whatever is
      * beneath it.
      *
-     * To use the `alpha`, your moving objects have to remember both their
-     * previous and current simulated positions:
+     * Some scenes may not implement this at all, such as a scene that only
+     * controls a transition or a loading scene.
+     *
+     * The `alpha` provided by the framework when it calls this can be used for
+     * smooth rendering of continuous motion (e.g., camera pans) regardless of
+     * the display's refresh rate in the scene's rendering code. To use it, your
+     * scene's moving objects have to remember both their previous and current
+     * simulated positions:
      * ```
      * typedef struct
      * {
-     *     float prev_x, prev_y;   // where it was last tick
-     *     float x, y;             // where it is this tick
+     *     float prev_x, prev_y;   // Where it was last tick
+     *     float x, y;             // Where it is this tick
      * } Entity;
      * ```
      * At the start of each fixed update, copy current into previous, then
      * advance:
      * ```
-     * // inside `update()`
+     * // Inside `update()`
      * e->prev_x = e->x;
      * e->prev_y = e->y;
-     * e->x += e->vx;   // simulate one tick forward
+     * e->x += e->vx;   // Simulate one tick forward
      * ```
-     * Then at render time you don't draw `x`; you draw the blend:
+     * Then, at render time, you don't draw `x`; you draw the blend:
      * ```
-     * // inside `render()`
+     * // Inside `render()`
      * float draw_x = e->prev_x + (e->x - e->prev_x) * (float) alpha;
      * float draw_y = e->prev_y + (e->y - e->prev_y) * (float) alpha;
      * ```
@@ -105,7 +109,8 @@ struct StagehandScene
      * @param cx The event's canvas x-coordinate (if applicable; 0 by default)
      * @param cy The event's canvas y-coordinate (if applicable; 0 by default)
      *
-     * This is called only for the top (current) scene on receipt of user input.
+     * On receipt of user input, the framework calls this only on the top
+     * (current) scene in the scene stack.
      *
      * `cx`/`cy` are in canvas coordinates of the cursor (already converted from
      * window pixels so scenes never need to deal with window size or DPI
@@ -133,16 +138,60 @@ struct StagehandScene
     void (*exit)(StagehandScene* self, Stagehand* sh);
 
     /**
-     * @brief Whether the scene below this one can also get `update()`s
+     * @brief Whether the scene below this one (if there is one) can also get
+     * updates when this scene does
      *
-     * For example, a "pause scene" sets this to `false` so that everything
+     * For example, a "pause scene" leaves this as `false` so that everything
      * beneath it freezes, whereas a "non-modal inventory scene" sets it to
      * `true` so that the world keeps animating behind it (torches flicker,
      * monsters pace, particles fall)... if you like inventory management with
-     * time pressure. Input (`event()`) still only goes to the top (current)
-     * scene, as you'd expect, however -- this is only for updates, allowing the
-     * scene immediately beneath this scene in the framework's scene stack to be
-     * in the "live band" and receive updates before this scene does.
+     * time pressure, that is. Input (`event()`) still only goes to the top
+     * (current) scene, however.
+     *
+     * The "live band" inside the framework is what allows multiple scenes to
+     * run their updates. It's a contiguous subset of the scene stack, and the
+     * framework updates all the scenes in that subset on every tick of the
+     * fixed timestep. Note, however, that scenes don't need to have this member
+     * set to `true` for them to be part of the live band. For example, if none
+     * of your scenes have this member set to `true`, and only one scene (the
+     * scene at the top of the stack) gets updates at any given time, then that
+     * scene is the only scene in the live band at any given time. In the "pause
+     * scene" example above, the "pause scene" is the only scene in the live
+     * band. In the "non-modal inventory scene" example, the "non-modal
+     * inventory scene" (whose instance of this member is `true`) AND the world
+     * scene underneath it (whose instance may be `false`) are both in the live
+     * band. If that world scene's instance is `true`, and the scene(s) under
+     * the world scene also get updates, then the scene(s) under the world scene
+     * are also in the live band, all the way down to the first scene whose
+     * member is `false` or the scene at the bottom of the entire scene stack
+     * (whichever comes first).
+     *
+     * For more detail about how the live band handles updates, the live band
+     * updates scene(s) under this scene BEFORE it updates this scene. In other
+     * words, the live band updates scenes from the bottom up. This is because
+     * it's expected that an "overlay" (a scene on top of another) depends on
+     * the scene(s) beneath, not the other way around. An "inventory scene"
+     * displays the state of the "world scene" under it. That "world scene" is
+     * the producer/provider of information, and the overlay (the "inventory
+     * scene") is the consumer of that information.
+     *
+     * To make sense of why, let's walk through the case where this scene gets
+     * updates BEFORE the scene(s) under it (the opposite of how the live band
+     * does it). Let's stay in the example where this scene is the "inventory
+     * scene" and the scene under it is the "world scene". Let's say your
+     * inventory displays your gear, and let's say your gear can be stolen at
+     * any time out in the world. If this scene ran its update FIRST, the
+     * inventory would read the world's state from the previous tick of the
+     * fixed timestep, where you still have your dagger. Okay, so far, so good.
+     * But then, when the "world scene" under this scene runs its update, if --
+     * in that update -- a kobold snatches your dagger, your inventory would
+     * only report your dagger missing on the NEXT tick's update! In other
+     * words, your inventory would always be showing the state of the world one
+     * tick behind. In contrast, updating the "world scene" BEFORE the
+     * "inventory scene" means that overlays like an inventory display the
+     * current state of the scene(s) beneath it without a one-tick delay. That's
+     * why the live band updates all of its scenes from bottom-to-top, meaning
+     * that the scene(s) under this scene get their updates first.
      */
     bool update_below;
 
@@ -214,15 +263,6 @@ void stagehand_scene_push(Stagehand* sh, StagehandScene* s);
  * NOTE: Only the active/top scene should request stack edits.
  */
 void stagehand_scene_pop(Stagehand* sh);
-
-/**
- * @return The current top (active) scene or `NULL` if the stack is empty
- *
- * NOTE: Pending push/pop requests won't be reflected here until they are
- * applied, which is either after the current update pass for edits made in
- * `update()` or at the top of the next frame for edits made in `event()`.
- */
-StagehandScene* stagehand_scene_top(Stagehand* sh);
 /** @} */
 
 #endif

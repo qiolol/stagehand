@@ -16,16 +16,16 @@ typedef struct SDL_Color SDL_Color;
  */
 typedef struct StagehandSprite
 {
-    SDL_Texture* spritesheet;
-    SDL_FRect region; // In the spritesheet
+    SDL_Texture* spritesheet; // Non-owning handle to shared sprite atlas
+    SDL_FRect region; // Where the sprite is in the spritesheet/atlas
 } StagehandSprite;
 
 /**
- * @brief A spritesheet-based animation clip and discrete animation timing
+ * @brief A spritesheet-based animation clip with discrete animation timing
  *
  * Conceptually, a "spritesheet" can be a subregion (a contiguous horizontal
  * strip or rectangular grid block) of a sprite atlas, defined by the atlas
- * offset coordinates and the frame dimensions.
+ * offset coordinates and the frame dimensions in this object.
  *
  * This accommodates grid layout spritesheets (so that you don't need to lay out
  * animation sprites -- i.e., frames -- in a long 1×N strip) by keeping a column
@@ -45,7 +45,7 @@ typedef struct StagehandSprite
  */
 typedef struct StagehandAnimClip
 {
-    SDL_Texture* spritesheet; // Shared sprite atlas
+    SDL_Texture* spritesheet; // Non-owning handle to shared sprite atlas
     int    atlas_x, atlas_y; // Top-left corner of the clip's block in the atlas
     int    frame_w, frame_h; // Dimensions of a single frame, in pixels
     int    cols; // Frames per row, greater than 1 for grid layout spritesheets
@@ -58,8 +58,8 @@ typedef struct StagehandAnimClip
  *
  * These are per-instance runtime state; one of these would live in an animated
  * entity in some scene of your game, and it'd be initialized in the `enter()`
- * of that scene, along with its owning entity. This contains a non-owning
- * pointer to a spritesheet so that multiple entities can share a spritesheet.
+ * of that scene, along with its owning entity. It shares its spritesheet clip
+ * with other playback cursors of other entities that use the same sprites.
  *
  * For a player character with an animated standing state and an animated
  * crouching state, you'd have two `StagehandAnimClip`s, and you'd simply pick
@@ -70,13 +70,13 @@ typedef struct StagehandAnimClip
  * ```
  * // When player presses Down
  * player.clip  = crouch_clip;
- * player.frame = 0;
- * player.timer = 0.0;
+ * player.frame = 0;   // Reset
+ * player.timer = 0.0; // Reset
  * ```
  */
 typedef struct StagehandAnimPlayer
 {
-    const StagehandAnimClip* clip; // Non-owning pointer to spritesheet
+    const StagehandAnimClip* clip; // Non-owning pointer to shared clip
     int    frame; // Current frame index, in [0, clip->frame_count)
     double timer; // Time accumulated in current frame (seconds)
 } StagehandAnimPlayer;
@@ -91,7 +91,7 @@ typedef struct StagehandAnimPlayer
  * hit-testing.
  *
  * It contains 1 bit per texel of the atlas texture in row-major order, so its
- * size is `ceil(w * h / 8)` bytes for a sprite atlas of `w` × `h` pixels.
+ * size is `ceil(w * h / 8)` bytes for a sprite atlas of `w×h` pixels.
  */
 typedef struct StagehandAtlasMask
 {
@@ -143,22 +143,24 @@ void stagehand_destroy_mask(StagehandAtlasMask*);
 
 /**
  * @brief Draws the given source region of the given texture to the given
- * destination region (or, if the destination region is null, over the entire
- * canvas)
+ * destination region (or, if the destination region is null, this draws the
+ * given source region over the entire canvas)
  */
 void stagehand_draw_texture(Stagehand* sh, SDL_Texture* t,
                             SDL_FRect const* src, SDL_FRect const* dst);
 
 /**
- * @return The sub-rectangle of the sprite in the given animation's spritesheet
- * corresponding to the animation's current frame index (i.e., which sprite to
- * render or hit test at any given time)
+ * @return The subregion of the animation's current sprite (i.e., current frame)
+ *
+ * The current sprite is the sprite (in the given animation's spritesheet) at
+ * the animation's current frame index. This returns the source rectangle
+ * encompassing that sprite in the animation's spritesheet.
  *
  * This should mainly be used for hit testing. For rendering animations, you
- * don't need to pull out an animation's current sprite; just use
- * `stagehand_draw_anim()`.
+ * don't need to pull out an animation's current sprite yourself at all; just
+ * use the graphics subsystem's animation drawing function.
  */
-SDL_FRect stagehand_anim_src_rect(const StagehandAnimPlayer* a);
+SDL_FRect stagehand_anim_src_rect(StagehandAnimPlayer const* a);
 
 /**
  * @brief Advances the given discrete animation by the given amount
@@ -169,7 +171,7 @@ SDL_FRect stagehand_anim_src_rect(const StagehandAnimPlayer* a);
 void stagehand_anim_update(StagehandAnimPlayer* a, double dt);
 
 /**
- * @brief Draws the given animation to the given destination region
+ * @brief Draws the current frame of the given animation to the given region
  */
 void stagehand_draw_anim(Stagehand* sh,
                          StagehandAnimPlayer* a,
@@ -216,7 +218,7 @@ void stagehand_fill_rect(Stagehand* sh,
  * @brief Centers the given rectangle within the second given rectangle
  * @param to_center The rectangle to center (e.g., a button)
  * @param centered_upon What to center the rectangle upon
- * @return The centered rectangle
+ * @return The centered version of the first given rectangle
  */
 SDL_FRect stagehand_centered_rect(SDL_FRect const* to_center,
                                   SDL_FRect const* centered_upon);

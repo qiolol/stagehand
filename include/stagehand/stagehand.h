@@ -51,8 +51,9 @@ typedef struct Stagehand
     SDL_ScaleMode scale_mode;
 
     // Scale factor from converting canvas space to window space
-    float scale; // Uniform scale factor
-    float offset_x, offset_y; // Letterbox offsets in window pixels
+    float scale; // Uniform scale factor (in window pixels per canvas pixel)
+    float offset_x; // Horizontal letterbox offset in window pixels
+    float offset_y; // Vertical letterbox offset in window pixels
 
     // Fixed timestep handling
     Uint64 fixed_timestep_ns; // Simulated time per `update()` tick

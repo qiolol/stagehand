@@ -1,17 +1,23 @@
-/*
- * This is the framework's main driver and the whole app's entry point (the
- * `main()`, which is really supplied by `SDL_main.h`). It uses SDL's callback
- * architecture since it's a better fit for game apps.
+/**
+ * @file
+ * @brief Application entry point and main driver
+ *
+ * This file has no `main()`. It defines `SDL_MAIN_USE_CALLBACKS` before
+ * including `SDL_main.h`, which supplies `main()` and calls into the SDL
+ * callbacks implemented here. We use the callback architecture because it's a
+ * better fit for games than a handrolled main loop (e.g., it lets SDL drive the
+ * main loop, which works on platforms where a blocking loop isn't allowed, like
+ * Emscripten).
  *
  * Since this targets a game interface, graphics (GUI or otherwise) are scaled
  * with the window. We render to a canvas texture, so the dimensions and
- * coordinates used everywhere are "canvas units" (relative to the canvas), also
- * called a "fixed internal resoution" approach. As a result, the canvas texture
- * is the only thing we have to scale up to the window size, right before
- * rendering it. Since that means everything scales with the window, DPI scaling
- * isn't needed. We also don't use `SDL_SetRenderLogicalPresentation()` since
- * we're rendering everything to the canvas texture (as opposed to directly to
- * the window).
+ * coordinates used everywhere are in "canvas units" (relative to the canvas).
+ * This is also known as a "fixed internal resoution" approach. As a result, the
+ * canvas texture is the only thing we have to scale up to the window size,
+ * right before rendering it. Since that means everything scales with the
+ * window, DPI scaling isn't needed. We also don't use
+ * `SDL_SetRenderLogicalPresentation()` since we're rendering everything to the
+ * canvas texture (as opposed to directly to the window).
  */
 #define SDL_MAIN_USE_CALLBACKS 1
 #include <SDL3/SDL.h>
@@ -33,11 +39,11 @@ void stagehand_quit(Stagehand* sh)
 
 void stagehand_scene_push(Stagehand* sh, StagehandScene* s)
 {
-    SDL_assert(s &&
-               "Attempted to push a null scene!");
-    SDL_assert(sh &&
-               "Attempted to push with a null framework object!");
-    SDL_assert(sh->pending_cmd == CMD_NONE &&
+    SDL_assert_release(s &&
+                       "Attempted to push a null scene!");
+    SDL_assert_release(sh &&
+                       "Attempted to push with a null framework object!");
+    SDL_assert_release(sh->pending_cmd == CMD_NONE &&
                "A stack edit is already queued this step! See `scene.h` note.");
     if (!s || !sh) { return; }
     sh->pending_cmd = CMD_PUSH;
@@ -46,16 +52,25 @@ void stagehand_scene_push(Stagehand* sh, StagehandScene* s)
 
 void stagehand_scene_pop(Stagehand* sh)
 {
-    SDL_assert(sh &&
-               "Attempted to pop with a null framework object!");
+    SDL_assert_release(sh &&
+                       "Attempted to pop with a null framework object!");
+    SDL_assert_release(sh->pending_cmd == CMD_NONE &&
+               "A stack edit is already queued this step! See `scene.h` note.");
     if (!sh) { return; }
     sh->pending_cmd = CMD_POP;
 }
 
-StagehandScene* stagehand_scene_top(Stagehand* sh)
+/**
+ * @return The current top (active) scene or `NULL` if the stack is empty
+ *
+ * NOTE: Pending push/pop requests won't be reflected here until they are
+ * applied, which is either after the current update pass for edits made in
+ * `update()` or at the top of the next frame for edits made in `event()`.
+ */
+static StagehandScene* scene_top(Stagehand* sh)
 {
-    SDL_assert(sh &&
-               "Attempted to get the top scene from a null framework object!");
+    SDL_assert_release(sh &&
+                "Attempted to get the top scene from a null framework object!");
     if (!sh) { NULL; }
     return sh->scene_count ? sh->scenes[sh->scene_count - 1] : NULL;
 }
@@ -79,8 +94,8 @@ static bool scene_apply_pending(Stagehand* sh)
          * If the stack has room, push the pending scene onto it and let it
          * initialize itself with its `enter()` hook (if any).
          */
-        SDL_assert(sh->scene_count < MAX_SCENES &&
-                   "Pushing scene exceeded MAX_SCENES!");
+        SDL_assert_release(sh->scene_count < MAX_SCENES &&
+                           "Pushing scene exceeded MAX_SCENES!");
         if (sh->scene_count < MAX_SCENES)
         {
             StagehandScene* s = sh->pending_scene;
@@ -300,27 +315,29 @@ static void pixel_to_canvas(Stagehand* sh,
  * @brief Called once, before anything else, to do startup work
  *
  * Here, things should be initialized in the following order:
+ *     - SDL itself
  *     - The framework object
- *     - The window
- *     - The renderer
- *     - The canvas
- *     - Stateful subsystems (e.g., text, audio)
- *     - The game (its root data object with all its stuff)
- *     - The game's scene(s)
+ *     - Its window
+ *     - Its renderer
+ *     - Its canvas
+ *     - Its stateful subsystems (e.g., text, audio)
+ *     - The game (its root data object containing all its stuff)
+ *     - The game's initial scene
+ * (This is the opposite order of the clean up in that'll happen in
+ * `SDL_AppQuit()`.)
  */
 SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv)
 {
     (void) argc; (void) argv; // Unused
 
     // Ask the game for its high-level details.
-    const StagehandGameInfo* gi = game_info();
-    SDL_assert(gi && "The game didn't return any info!");
+    StagehandGameInfo const gi = game_info();
 
     // Set metadata before initializing SDL.
-    SDL_SetAppMetadata(gi->name, gi->version, gi->identifier);
+    SDL_SetAppMetadata(gi.name, gi.version, gi.identifier);
 
     // Initialize SDL.
-    if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO))
+    if (!SDL_Init(SDL_INIT_VIDEO))
     {
         SDL_Log("SDL initialization failed: %s", SDL_GetError());
         return SDL_APP_FAILURE;
@@ -331,9 +348,19 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv)
     *appstate = sh;
 
     // Use the game's desired values.
-    sh->canvas_w = gi->canvas_w;
-    sh->canvas_h = gi->canvas_h;
-    sh->fixed_timestep_ns = gi->fixed_timestep_ns;
+    if (gi.canvas_w <= 0 || gi.canvas_h <= 0)
+    {
+        SDL_Log("Canvas dimensions must be greater than 0!");
+        return SDL_APP_FAILURE;
+    }
+    sh->canvas_w = gi.canvas_w;
+    sh->canvas_h = gi.canvas_h;
+    if (gi.fixed_timestep_ns <= 0)
+    {
+        SDL_Log("Fixed timestep must be greater than 0!");
+        return SDL_APP_FAILURE;
+    }
+    sh->fixed_timestep_ns = gi.fixed_timestep_ns;
 
     /*
      * Create the game window on the primary monitor (except NON-fullscreen
@@ -380,10 +407,10 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv)
                            true);
     SDL_SetBooleanProperty(props,
                            SDL_PROP_WINDOW_CREATE_FULLSCREEN_BOOLEAN,
-                           gi->fullscreen_window);
+                           gi.fullscreen_window);
     SDL_SetBooleanProperty(props,
                            SDL_PROP_WINDOW_CREATE_RESIZABLE_BOOLEAN,
-                           gi->resizable_window);
+                           gi.resizable_window);
     /*
      * Hiding the window initially serves as a "flicker guard". It's a purely
      * cosmetic thing. Showing the window when it's created means you might see
@@ -425,7 +452,7 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv)
     // Wait for mapping finalization before querying the window for stuff.
     SDL_SyncWindow(sh->win);
 
-    if (gi->vsync_enabled)
+    if (gi.vsync_enabled)
     {
         SDL_SetRenderVSync(sh->ren_, SDL_RENDERER_VSYNC_ADAPTIVE);
     }
@@ -447,28 +474,32 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv)
         SDL_Log("Canvas creation failed: %s", SDL_GetError());
         return SDL_APP_FAILURE;
     }
-    sh->scale_mode = gi->scale_mode;
+    sh->scale_mode = gi.scale_mode;
     SDL_SetTextureScaleMode(sh->canvas, sh->scale_mode);
 
+    // Prime simulation timestep.
     sh->last_ns = SDL_GetTicksNS();
 
     // Create all stateful subsystems.
     sh->text = stagehand_text_subsystem_init_(sh->ren_);
 
-    // Create the game and ask it for the first scene to start with.
+    // Create the game.
     void* game = game_create(sh);
     if (!game)
     {
         return SDL_APP_FAILURE;
     }
     sh->user_data = game;
-    stagehand_scene_push(sh, game_initial_scene());
+
     /*
-     * Apply the first scene here so we can catch a startup failure. We can't
+     * Get the game's initial scene.
+     *
+     * Apply the initial scene here so we can catch a startup failure. We can't
      * defer this to `SDL_AppIterate()` since, in that function, an empty stack
      * means a clean, successful shutdown (not a startup failure shutdown) and,
      * also, SDL might call `SDL_AppEvent()` first, before `SDL_AppIterate()`.
      */
+    stagehand_scene_push(sh, game_initial_scene());
     if (!scene_apply_pending(sh)) { return SDL_APP_FAILURE; }
 
     return SDL_APP_CONTINUE;
@@ -487,10 +518,11 @@ SDL_AppResult SDL_AppIterate(void* appstate)
 
     /*
      * Quit on explicit request or if the prior frame empties the stack with its
-     * its pending commands. (Running the pending commands before honoring a
-     * quit request is worth it just to not leak any freshly-pushed scenes right
-     * before quitting, so they can be reaped with the rest of the scene stack
-     * at teardown.)
+     * its pending command.
+     *
+     * Running the pending command BEFORE honoring a quit request is worth it
+     * just so any freshly-pushed scenes don't leak right before quitting (so
+     * they can be reaped with the rest of the scene stack at shutdown).
      */
     bool const still_have_scenes = scene_apply_pending(sh);
     if (sh->quit_requested || !still_have_scenes) { return SDL_APP_SUCCESS; }
@@ -513,18 +545,25 @@ SDL_AppResult SDL_AppIterate(void* appstate)
     double const fixed_timestep_s =
         (double) sh->fixed_timestep_ns / (double) SDL_NS_PER_SECOND;
 
-    SDL_assert(sh->scene_count > 0); // Should be guaranteed by shutdown guards.
+    // Simulate however many ticks of the fixed timestep we've accumulated.
+    SDL_assert_release(sh->scene_count > 0); // Guaranteed by shutdown guards
     while (sh->accum_ns >= sh->fixed_timestep_ns)
     {
         /*
-         * Simulate however many units of the fixed timestep we've accumulated.
-         *
          * To allow multiple scenes to update simultaneously (like when a scene
-         * allows the scene beneath to keep updating), we need to determine how
-         * far down the "live" region extends (the "live band" -- the contiguous
-         * subset of scenes that should keep updating). For example, if we have
-         * a stack like this, with 'T' being `update_below = true` and 'F' being
-         * `update_below = false`...
+         * allows the scene(s) beneath to keep updating), we update every scene
+         * in the "live band".
+         *
+         * We determine the live band per step (of our fixed timestep), not per
+         * frame, so that, in case a scene's `update()` changes the scene stack
+         * by pushing or popping, the next step recomputes the band against the
+         * edited stack.
+         *
+         * We need to determine how far down the live band (the contiguous
+         * subset of scenes that should keep updating) extends.
+         *
+         * For example, if we have a stack like this, with 'T' being
+         * `update_below = true` and 'F' being `update_below = false`...
          * ```
          * 5: T <-- top
          * 4: T
@@ -533,45 +572,36 @@ SDL_AppResult SDL_AppIterate(void* appstate)
          * 1: T
          * 0: F
          * ```
-         * ...scenes 5-to-3 are in the live band -- those are the scenes that
-         * are going to be updating. Scenes 2-to-0 will remain frozen.
+         * ...scenes 5-to-3 are in the live band. 5-to-3 are the scenes that are
+         * going to be updating (3's 'F' just means that 3 doesn't want 2 to
+         * keep updating), and 2-to-0 will remain frozen, getting no updates.
          *
-         * But we determine the live band per step (of our fixed timestep), not
-         * per frame, so that, in case a scene's `update()` changes the scene
-         * stack by pushing or popping, the next step recomputes the band
-         * against the edited stack.
-         *
-         * So we determine the live band from the top down through every
-         * overlaid scene that lets the scene beneath it keep updating:
+         * So find the bottom of the live band, searching downward from the top:
          */
         int top = sh->scene_count - 1;
         int lowest = top; // The lowest scene that lets scenes below update
         while (lowest > 0 && sh->scenes[lowest]->update_below) { lowest--; }
 
         /*
-         * It's expected that an "overlay" (a scene on top of another) depends
-         * on the scene(s) beneath, not the other way around. For example, an
-         * inventory panel scene displays the state of the world scene under it.
-         * So the bottom of the live band is the producer, and the overlay (top)
-         * is the consumer.
+         * Recalling the example from the scene docs, with the "world scene"
+         * producer and the overlaying "nventory scene" consumer, the
+         * consumer-above-producer relationship means we want to update scenes
+         * bottom-to-top in the stack (so that consumers can reflect the latest
+         * state of the producers under them in the current fixed timestep tick,
+         * in which all the scenes in the live band update their state).
          *
-         * This relationship means we want to `update()` bottom-to-top! If we
-         * updated top-to-bottom, an inventory overlay would run its `update()`
-         * first, reading the world's state from the previous tick, then the
-         * world would advance in its `update()`. So the overlay would always be
-         * one step stale. Updating bottom-to-top means the world `update()`s
-         * first, and the overlay reacts to the current tick's state, always
-         * displaying the freshest state of the scene(s) beneath.
-         *
-         * That's why we update the scenes in the live band from bottom-to-top:
+         * That's why the live band is arranged from bottom-to-top (from
+         * `lowest` up through the top of the stack). In other words, the
+         * following subspan will be [3, 4, 5] per the diagram above.
          */
         for (int i = lowest; i <= top; ++i)
         {
             StagehandScene* s = sh->scenes[i];
-            assert(s);
+            SDL_assert_release(s);
             if (s->update) { s->update(s, sh, fixed_timestep_s); }
         }
 
+        // So that's another tick of the fixed timestep simulated.
         sh->accum_ns -= sh->fixed_timestep_ns;
 
         /*
@@ -718,7 +748,7 @@ SDL_AppResult SDL_AppEvent(void* appstate, SDL_Event* event)
     }
 
     // Pass the event to the current scene to handle it how (or if) it wants to.
-    StagehandScene* current_scene = stagehand_scene_top(sh);
+    StagehandScene* current_scene = scene_top(sh);
     if (current_scene && current_scene->event)
     {
         current_scene->event(current_scene, sh, event, cx, cy);
@@ -732,12 +762,24 @@ SDL_AppResult SDL_AppEvent(void* appstate, SDL_Event* event)
  *
  * Cleanup should happen in reverse order of initialization:
  *     - The game's scene(s)
- *     - The game (its root data object with all its stuff)
- *     - Stateful subsystems (e.g., text, audio)
- *     - The canvas
- *     - The renderer
- *     - The window
+ *     - The game (its root data object containing all its stuff)
+ *     - The framework's stateful subsystems (e.g., text, audio)
+ *     - The framework's canvas
+ *     - The framework's renderer
+ *     - The framework's window
  *     - The framework object
+ *     - SDL itself
+ *
+ * Scenes get cleanup before game data since scenes might hold references to
+ * game data.
+ *
+ * Likewise, cleaning up the game before the framework ensures that things which
+ * need to be released by any of the framework's subsystems, like fonts, can be
+ * released before those subsystems are killed.
+ *
+ * Likewise, those framework subsystems may depend on the framework's SDL
+ * window, renderer, etc., so they should be killed before the framework and its
+ * SDL stuff is cleaned up. That's why the framework and SDL itself are last.
  */
 void SDL_AppQuit(void* appstate, SDL_AppResult result)
 {
@@ -746,27 +788,31 @@ void SDL_AppQuit(void* appstate, SDL_AppResult result)
     Stagehand* sh = (Stagehand*) appstate;
     if (!sh) { return; } // In case failure happened before app state allocation
 
-    /*
-     * Game cleanup first
-     *
-     * Scenes get cleanup before game data since scenes might hold references to
-     * game data.
-     *
-     * Likewise, cleaning up the scenes and the game before the framework
-     * ensures that the game can call `TTF_CloseFont()` (which requires the text
-     * subsystem to be alive) before the framework kills the text subsystem.
-     */
+    // The game's scene(s)
     while (sh->scene_count > 0)
     {
         StagehandScene* s = sh->scenes[--sh->scene_count];
         if (s->exit) { s->exit(s, sh); }
     }
+
+    // The game (its root data object containing all its stuff)
     game_destroy(sh->user_data);
 
-    // Framework cleanup last
+    // The framework's stateful subsystems (e.g., text, audio)
     stagehand_text_subsystem_destroy_(sh->text);
+
+    // The framework's canvas
     if (sh->canvas) { SDL_DestroyTexture(sh->canvas); }
+
+    // The framework's renderer
     if (sh->ren_) { SDL_DestroyRenderer(sh->ren_); }
+
+    // The framework's window
     if (sh->win) { SDL_DestroyWindow(sh->win); }
+
+    // The framework object
     SDL_free(sh);
+
+    // SDL itself
+    SDL_Quit();
 }
