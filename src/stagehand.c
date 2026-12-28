@@ -383,7 +383,7 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv)
     SDL_PropertiesID props = SDL_CreateProperties();
     SDL_SetStringProperty(props,
                           SDL_PROP_WINDOW_CREATE_TITLE_STRING,
-                          "Game Framework Example Game");
+                          gi.name);
     SDL_SetNumberProperty(props,
                           SDL_PROP_WINDOW_CREATE_X_NUMBER,
                           primary_display_bounds.x);

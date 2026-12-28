@@ -116,8 +116,7 @@ SDL_Texture* stagehand_load_texture(Stagehand* sh,
  * (e.g., `1` for "any non-transparent sprite texel is solid"; `128` to ignore
  * sprites' soft anti-aliased fringes)
  * @param out_texture The address of a null pointer to store the texture
- * @param out_mask The address of a caller-owned mask which this function
- * allocates the members of
+ * @param out_mask The address of an empty mask which this function writes into
  * @return Whether the texture could be loaded
  *
  * Use this to load sprite atlases whose sprites need hit testing.

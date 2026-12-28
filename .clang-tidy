@@ -1,0 +1,24 @@
+Checks: >
+  -*,
+  clang-analyzer-*,
+  bugprone-*,
+  cert-*,
+  misc-*,
+  performance-*,
+  portability-*,
+  readability-*,
+  -clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling,
+  -bugprone-easily-swappable-parameters,
+  -readability-magic-numbers,
+  -readability-identifier-length,
+  -readability-function-cognitive-complexity,
+  -readability-avoid-const-params-in-decls,
+  -readability-redundant-nested-if,
+  -readability-implicit-bool-conversion,
+  -readability-uppercase-literal-suffix,
+  -readability-named-parameter,
+  -readability-math-missing-parentheses
+HeaderFilterRegex: '.*/(src|include)/.*'
+
+CheckOptions:
+  misc-include-cleaner.IgnoreHeaders: 'SDL3/.*;SDL3_ttf/.*;SDL3_image/.*'

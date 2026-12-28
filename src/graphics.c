@@ -39,76 +39,129 @@ bool stagehand_load_texture_masked(Stagehand* sh,
                                    SDL_Texture** out_texture,
                                    StagehandAtlasMask* out_mask)
 {
+    SDL_assert(sh);
+    SDL_assert(path && *path);
+    SDL_assert(out_texture);
+    SDL_assert(out_mask);
+
+    /*
+     * Every resource we might need to clean up starts as `NULL`, so the single
+     * cleanup block at `done` can release whatever was acquired before a
+     * failure. Resources handed off to the caller get set back to `NULL` so
+     * that cleanup leaves them alone.
+     */
+    bool ok = false;
+    SDL_Surface* surf = NULL;
+    SDL_Texture* tex = NULL;
+    SDL_Surface* rgba = NULL;
+    uint8_t* bits = NULL;
+
     // Load the CPU-side surface.
-    SDL_Surface* surf = IMG_Load(path);
-    if (!surf) { return false; }
+    surf = IMG_Load(path);
+    if (!surf) { goto done; } // See `SDL_GetError()`
 
     // Make the GPU-side texture.
-    SDL_Texture* tex = SDL_CreateTextureFromSurface(sh->ren_, surf);
-    if (!tex)
-    {
-        SDL_DestroySurface(surf);
-        return false;
-    }
+    tex = SDL_CreateTextureFromSurface(sh->ren_, surf);
+    if (!tex) { goto done; } // See `SDL_GetError()`
     SDL_SetTextureScaleMode(tex, sh->scale_mode);
 
     /*
-     * Allocate the mask's bitfield, holding one bit per texel
+     * Make an RGBA32 copy of the surface for reading alpha values directly.
      *
-     * Adding 7 is essentially a cheap `ceil(w * h) / 8`, to round up the number
-     * of texels (`w * h`) -- bits -- to whole bytes; without it, we truncate
-     * toward zero; with it, we bump up to the next byte no matter what. Using
-     * `ceil((double)(w * h) / 8.0)` would be clearer, but that pulls in
-     * `math.h`, casts to `double` and back, and loses exactness on huge sizes.
-     * So... just adding 7 is the common idiom.
+     * `SDL_PIXELFORMAT_RGBA32` always means bytes R, G, B, A in memory order
+     * (whatever the machine's endianness), so each texel is 4 bytes and its
+     * alpha is at byte offset 3. That lets us read alpha straight out of the
+     * pixel buffer instead of calling `SDL_ReadSurfacePixel()` per texel,
+     * which looks up the pixel format on every call (so a large atlas would
+     * mean millions of calls at load time).
      */
-    int const w = surf->w;
-    int const h = surf->h;
-    size_t const nbytes = ((size_t) w * (size_t) h) + (7 / 8);
-
-    uint8_t* bits = SDL_calloc(nbytes, 1);
-    if (!bits)
-    {
-        SDL_DestroyTexture(tex);
-        SDL_DestroySurface(surf);
-        return false;
-    }
+    rgba = SDL_ConvertSurface(surf, SDL_PIXELFORMAT_RGBA32);
+    if (!rgba) { goto done; } // See `SDL_GetError()`
 
     /*
-     * Since `calloc` zeroed the bitfield, every "miss" is already a `0` bit,
-     * so we just gotta flip the "hit" bits to `1` if they're opaque enough as
-     * we walk it in row-major order.
+     * Allocate the mask's bitfield, holding one bit per texel.
+     *
+     * `(nbits + 7) / 8` is integer `ceil(nbits / 8)`; adding 7 before dividing
+     * rounds any partial byte up to a whole one. (Doing it in floating point
+     * would mean casting to `double` and back, and it loses exactness on huge
+     * sizes.)
      */
-    for (int y = 0; y < h; ++y)
+    int const w = rgba->w;
+    int const h = rgba->h;
+    size_t const nbits = (size_t) w * (size_t) h;
+    bits = SDL_calloc((nbits + 7) / 8, 1); // Zero-initialized
+    if (!bits) { goto done; } // See `SDL_GetError()`
+
+    /*
+     * Most surfaces don't need locking, but locking is always allowed, and
+     * doing it always covers surfaces that do need it (e.g., RLE-encoded ones).
+     *
+     * Nothing between the lock and unlock can fail, so there's no way to jump
+     * past the unlock.
+     */
+    if (!SDL_LockSurface(rgba)) { goto done; } // See `SDL_GetError()`
+
+    size_t const bytes_per_texel = 4;
+    size_t const alpha_offset = 3;
+
+    /*
+     * Rows can have padding at the end, so we step between rows by `pitch`
+     * (the row length in bytes), not by `w * bytes_per_texel`. SDL may pad rows
+     * for alignment, so a row can be longer than `w * 4` bytes. Stepping by
+     * `pitch` keeps each row lined up.
+     */
+    Uint8 const* const pixels = rgba->pixels;
+    size_t const pitch = (size_t) rgba->pitch;
+
+    /*
+     * The bitfield starts zeroed, so every "miss" is already a `0` bit. We
+     * just flip the "hit" bits to `1` where texels are opaque enough, walking
+     * in row-major order.
+     */
+    size_t i = 0; // 1D row-major index of the current texel
+    for (size_t y = 0; y < (size_t) h; ++y)
     {
-        for (int x = 0; x < w; ++x)
+        Uint8 const* const row = pixels + (y * pitch);
+        for (size_t x = 0; x < (size_t) w; ++x, ++i)
         {
-            Uint8 a;
-            SDL_ReadSurfacePixel(surf, x, y, NULL, NULL, NULL, &a);
+            Uint8 const a = row[(x * bytes_per_texel) + alpha_offset];
             if (a >= threshold)
             {
                 /*
                  * Texel is considered "solid"; set its bit to `1`.
-                 *     - `i` is the 1D row-major index of the texel at `(x, y)`
                  *     - `i >> 3` picks the byte that the texel's bit lives in
                  *     - `i & 7` picks the texel's bit within that byte
                  *     - `1u << (i & 7)` builds a mask with only that bit set
                  *     - `|=` ORs the mask onto the byte, setting that bit while
                  *       leaving the other seven untouched
                  */
-                size_t const i = ((size_t) y * (size_t) w) + (size_t) x;
                 bits[i >> 3u] |= (uint8_t) (1u << (i & 7u));
             }
         }
     }
 
-    SDL_DestroySurface(surf);
+    SDL_UnlockSurface(rgba);
 
+    // Hand off ownership to the caller (only now that everything succeeded).
     *out_texture = tex;
+    tex = NULL;
     out_mask->bits = bits;
+    bits = NULL;
     out_mask->w = w;
     out_mask->h = h;
-    return true;
+    ok = true;
+
+done:
+    /*
+     * Release whatever we still own. SDL's destroy functions are null-checked
+     * because some of them set the error string when given `NULL`, which
+     * would overwrite the message explaining the actual failure.
+     */
+    SDL_free(bits); // Does nothing when given `NULL`, like `free()`
+    if (rgba) { SDL_DestroySurface(rgba); }
+    if (tex) { SDL_DestroyTexture(tex); }
+    if (surf) { SDL_DestroySurface(surf); }
+    return ok;
 }
 
 void stagehand_destroy_texture(SDL_Texture* t)
@@ -234,13 +287,13 @@ void stagehand_draw_rect(Stagehand* sh,
         SDL_FRect edges[4] =
         {
             // Top
-            { r->x, r->y,                      r->w,    t },
+            { r->x,                    r->y,       r->w, t },
             // Bottom
-            { r->x, (r->y + r->h - t), r->w,    t },
+            { r->x, (r->y + r->h - t),             r->w, t },
             // Left
-            { r->x, r->y,                      t, r->h },
+            { r->x,                    (r->y + t), t,    (r->h - (2 * t)) },
             // Right
-            { (r->x + r->w - t), r->y, t, r->h },
+            { (r->x + r->w - t),       (r->y + t), t,    (r->h - (2 * t)) },
         };
         SDL_RenderFillRects(sh->ren_, edges, 4);
     }
@@ -358,8 +411,8 @@ bool stagehand_hit_mask(float const cx,
      * Undo any sprite flip (could be both horizontal AND vertical) by mirroring
      * within the region.
      */
-    if (flip & SDL_FLIP_HORIZONTAL) { lx = region_w - 1 - lx; }
-    if (flip & SDL_FLIP_VERTICAL)   { ly = region_h - 1 - ly; }
+    if (flip & (unsigned) SDL_FLIP_HORIZONTAL) { lx = region_w - 1 - lx; }
+    if (flip & (unsigned) SDL_FLIP_VERTICAL)   { ly = region_h - 1 - ly; }
 
     // Shift into whole-atlas coordinates, since `m->bits` spans the atlas.
     int const tx = (int) src->x + lx;
