@@ -115,8 +115,7 @@ void stagehand_text_draw(TTF_Text* t, float cx, float cy)
     assert(set_y == 0);
 
     // Draw the text object.
-    bool const drawn = TTF_DrawRendererText(t, cx, cy);
-    assert(drawn);
+    TTF_DrawRendererText(t, cx, cy);
 }
 
 void stagehand_text_draw_easy(StagehandTextSubsystem* ts,

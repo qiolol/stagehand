@@ -30,7 +30,7 @@
 # `FetchContent` or `add_subdirectory`, CMake will ignore the framework's
 # `CMakePresets.json`.
 cmake_minimum_required(VERSION 4.0)
-project(stagehand VERSION 0.2.1 LANGUAGES C)
+project(stagehand VERSION 0.2.2 LANGUAGES C)
 
 # We build however the parent project wants, defaulting to CMake's global
 # `BUILD_SHARED_LIBS` option.
