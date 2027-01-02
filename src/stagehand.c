@@ -28,7 +28,7 @@
 #include "stagehand/scene.h"
 #include "stagehand/text.h"
 
-#include <assert.h>
+#include <math.h>
 
 static const SDL_Color s_color_black = { 0, 0, 0, 255 };
 
@@ -255,12 +255,13 @@ static void calc_canvas_scaling(Stagehand* sh)
      * +------------+----------------------------------------------+-----------+
      * ```
      * You might also choose to use an `int` for the scale factor instead
-     * of a `float` for integer-wise scaling to preserve the fidelity of your
-     * sprites' graphics in pixel art games. Real-wise scaling would give the
-     * pixel graphics "texel artifacting": https://youtu.be/d6tp43wZqps?t=89
+     * of a `float` (or, equivalently, floor it down to a whole number) for
+     * non-fractional scaling, preserving the fidelity of pixel art. Fractional
+     * scaling would scale pixel graphics unevenly (causing "pixel jitter"):
+     * https://youtu.be/d6tp43wZqps?t=89
      *
-     * As a real number, `scale_h` might be 3.5; integer-wise, `scale_h` would
-     * then be 3, so we'd scale by that:
+     * If `scale_h` above were a whole number, we'd prevent uneven scaling at
+     * the cost of more letterboxing and pillarboxing around the canvas:
      * ```
      * +-Window----------------------------------------------------------------+
      * |                                                                       |
@@ -281,18 +282,25 @@ static void calc_canvas_scaling(Stagehand* sh)
      * +-----------------------------------------------------------------------+
      * ```
      *
-     * You COULD scale the width and the height individually, by whatever scale
-     * factor you get by dividing the canvas width and height by the window's
-     * width and height, respectively. This way, if you make the window
+     * You could also scale the width and the height individually, by whatever
+     * scale factor you get by dividing the canvas width and height by the
+     * window's width and height, respectively. This way, if you make the window
      * extremely skinny, the graphics would warp to be extremely skinny. But, if
      * you scale both canvas dimensions by one scale factor (the smallest of the
      * two scale factors, specifically), you'll keep the canvas's aspect ratio.
      */
     sh->scale = (scale_w < scale_h) ? scale_w : scale_h;
+    if (!sh->fractional_scaling)
+    {
+        // Floor the scale factor to a whole integer for non-fractional scaling.
+        sh->scale = floorf(sh->scale);
+    }
 
     // Center the scaled canvas in the window:
-    sh->offset_x = ((float) win_w - ((float) sh->canvas_w * sh->scale)) / 2;
-    sh->offset_y = ((float) win_h - ((float) sh->canvas_h * sh->scale)) / 2;
+    sh->offset_x = roundf(
+        ((float) win_w - ((float) sh->canvas_w * sh->scale)) / 2);
+    sh->offset_y = roundf(
+        ((float) win_h - ((float) sh->canvas_h * sh->scale)) / 2);
 }
 
 /**
@@ -474,6 +482,7 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv)
         SDL_Log("Canvas creation failed: %s", SDL_GetError());
         return SDL_APP_FAILURE;
     }
+    sh->fractional_scaling = gi.fractional_scaling;
     sh->scale_mode = gi.scale_mode;
     SDL_SetTextureScaleMode(sh->canvas, sh->scale_mode);
 

@@ -47,7 +47,10 @@ typedef struct Stagehand
     int canvas_w;
     int canvas_h;
 
-    // Scale mode for how the game wants the GPU to scale textures
+    // How the game wants to scale the canvas with the window
+    bool fractional_scaling;
+
+    // How the game wants the GPU to scale textures
     SDL_ScaleMode scale_mode;
 
     // Scale factor from converting canvas space to window space

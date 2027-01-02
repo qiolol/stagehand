@@ -182,36 +182,20 @@ void stagehand_draw_anim(Stagehand* sh,
 void stagehand_fill(Stagehand* sh, SDL_Color const* c);
 
 /**
- * @brief Rectangle rendering functions
+ * @brief Draws the given rectangle, filled with the given color
  *
- * Combined, these can be used for buttons. For example, to draw a button with a
- * 2-pixel-thick border:
+ * For example, to draw a button with a 2-pixel-thick border:
  * ```
- * stagehand_fill_rect(sh, &button, &bg_color);
- * stagehand_draw_rect(sh, &button, &border_color, 2)
+ * // Button border:
+ * SDL_FRect padded = stagehand_pad_rect(&button, 2.0f);
+ * stagehand_draw_rect(sh, &padded, &border_color);
+ * // Button fill:
+ * stagehand_draw_rect(sh, &button, &bg_color);
  * ```
- *
- * @{
- */
-/**
- * @brief Draws the given rectangle (as in: just its outline, unfilled) with the
- * given color and thickness (or the default of 1 canvas pixel if the given
- * thickness is less than 1)
  */
 void stagehand_draw_rect(Stagehand* sh,
                          SDL_FRect const* r,
-                         SDL_Color const* c,
-                         int const thickness);
-
-/**
- * @brief Draws the given rectangle filled with the given color
- */
-void stagehand_fill_rect(Stagehand* sh,
-                         SDL_FRect const* r,
                          SDL_Color const* c);
-/**
- * @}
- */
 
 /**
  * @brief Centers the given rectangle within the second given rectangle

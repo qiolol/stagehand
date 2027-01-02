@@ -272,39 +272,6 @@ void stagehand_fill(Stagehand* sh, SDL_Color const* c)
 
 void stagehand_draw_rect(Stagehand* sh,
                          SDL_FRect const* r,
-                         SDL_Color const* c,
-                         int const thickness)
-{
-    SDL_SetRenderDrawColor(sh->ren_, c->r, c->g, c->b, c->a);
-    if (thickness > 1)
-    {
-        /*
-         * To draw at a given thickness, we can make four rectangles, one for
-         * each side of the final "thick" rectangle, and we can efficiently fill
-         * them with the border color via a single `SDL_RenderFillRects()` call.
-         */
-        float const t = (float) thickness;
-        SDL_FRect edges[4] =
-        {
-            // Top
-            { r->x,                    r->y,       r->w, t },
-            // Bottom
-            { r->x, (r->y + r->h - t),             r->w, t },
-            // Left
-            { r->x,                    (r->y + t), t,    (r->h - (2 * t)) },
-            // Right
-            { (r->x + r->w - t),       (r->y + t), t,    (r->h - (2 * t)) },
-        };
-        SDL_RenderFillRects(sh->ren_, edges, 4);
-    }
-    else
-    {
-        SDL_RenderRect(sh->ren_, r);
-    }
-}
-
-void stagehand_fill_rect(Stagehand* sh,
-                         SDL_FRect const* r,
                          SDL_Color const* c)
 {
     SDL_SetRenderDrawColor(sh->ren_, c->r, c->g, c->b, c->a);
@@ -336,12 +303,12 @@ SDL_FRect stagehand_canvas_centered_rect(Stagehand* sh,
 
 SDL_FRect stagehand_pad_rect(SDL_FRect const* to_pad, float const padding)
 {
-    SDL_FRect padded = *to_pad;
+    SDL_FRect padded = *to_pad; // Copy the dimensions.
 
-    padded.w += padding;
-    padded.x -= (padding / 2.0f);
-    padded.h += padding;
-    padded.y -= (padding / 2.0f);
+    padded.x -= padding;
+    padded.y -= padding;
+    padded.w += (2.0f * padding);
+    padded.h += (2.0f * padding);
 
     return padded;
 }

@@ -31,9 +31,73 @@ typedef struct StagehandGameInfo
     char const* version;     // E.g. "v0.0.1"
     char const* identifier;  // E.g. "com.example.game-framework-example"
 
-    bool const fullscreen_window; // Whether the game is in a fullscreen window
-    bool const resizable_window; // Whether the game window is resizable
-    bool const vsync_enabled; // Unnecessary when not in a fullscreen window
+    /**
+     * @brief Whether the game is in a fullscreen window
+     *
+     * @note This is distinct from a "maximized" window. A maximized window
+     * still has its normal frame and can be resized. A fullscreen window covers
+     * the whole display, has no frame, and cannot be resized.
+     */
+    bool const fullscreen_window;
+
+    /**
+     * @brief Whether the game window is resizable
+     *
+     * @note When in a fullscreen window, this does nothing.
+     */
+    bool const resizable_window;
+
+    /**
+     * @brief Whether to use VSync
+     *
+     * @note When NOT in a fullscreen window, this should be set to `false`
+     * since the compositor likely already handles it for windowed applications.
+     */
+    bool const vsync_enabled;
+
+    /**
+     * @brief Whether the game scales graphics with the window precisely (or, if
+     * `false`, only in whole integer factors)
+     *
+     * If `true`, the game scales all graphics with the size of the window using
+     * a fractional scale factor. For example, as the window is resized to be
+     * larger, the scale factor could be 3.5, then 3.6, then 3.7, and so on.
+     * Graphics will scale "smoothly" with the size of the window.
+     *
+     * If `false`, only integer scale factors are used. For example, as the
+     * window is resized to be larger, the scale factor could be 3, then stay 3
+     * with increasing letterboxing until the window is scaled large enough to
+     * trip the scale factor to 4, and so on. This is best for crisp pixel art
+     * graphics because (at the cost of more potential letterboxing) the pixels
+     * will scale evenly, preventing uneven pixels (sometimes called "pixel
+     * jitter", although there's no animation/movement implied). Basically,
+     * picture a pixel, scale it up so that it's now a square of many pixels,
+     * and then offset half of the block of pixels ever so slightly. You're now
+     * looking at an "uneven pixel" caused by fractional scaling. Setting this
+     * to `false` prevents the unevenness from happening.
+     *
+     * Canvas aspect ratio is always preserved in either case, meaning there can
+     * always be letterboxing so that graphics aren't distorted when the window
+     * has a different aspect ratio than the canvas.
+     */
+    bool const fractional_scaling;
+
+    /**
+     * @brief How pixels are filtered when scaling
+     *
+     * Basically, this controls whether your textures' pixels look sharp or
+     * blurry when scaled. `SDL_SCALEMODE_NEAREST` keeps pixel art sharp when
+     * scaled. Note that this is a distinct concept from fractional scaling!
+     *
+     * A fractional scale of 3.5 would make some pixels one screen pixel wider
+     * than others, causing pixel jitter; it's just that, with this set to
+     * `SDL_SCALEMODE_NEAREST`, that jitter (unevenness of the scaled pixels)
+     * will look crisp as opposed to blurry.
+     *
+     * With fractional scaling off, all pixels will scale evenly (no jitter);
+     * but, if this is set to `SDL_SCALEMODE_LINEAR`, the evenly-scaled pixels
+     * would be blurry as opposed to crisp.
+     */
     SDL_ScaleMode const scale_mode;
 
     /*
